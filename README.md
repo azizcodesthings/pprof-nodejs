@@ -19,17 +19,18 @@ and can crash when used with pointer compression.
 OpenTelemetry context integration that rejects pointer-compressed V8 layouts.
 Keep the pin until that integration supports this layout or can be disabled.
 
-For [Node Caged](https://github.com/platformatic/node-caged), rebuild in a build
-stage using its `rebuild-nan-addons` helper. It fetches the matching native
-sources, which are absent from Datadog's npm tarball, and compiles them against
-the image's own headers:
+For [Node Caged](https://github.com/platformatic/node-caged), run this package's
+explicit rebuild command in a build stage. It fetches and verifies the pinned
+Datadog source commit, installs its locked build dependencies, and compiles
+against the image's own headers. Datadog's npm tarball omits native sources,
+so `npm rebuild` alone is insufficient:
 
 ```dockerfile
 FROM platformatic/node-caged:26.13.0-slim AS deps
 RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ git
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci && rebuild-nan-addons
+RUN npm ci && node node_modules/@polarsignals/pprof/rebuild-native.js
 
 FROM platformatic/node-caged:26.13.0-slim
 WORKDIR /app
@@ -38,8 +39,10 @@ COPY . .
 CMD ["node", "index.js"]
 ```
 
-For other custom Node.js builds, compile the native sources with `node-gyp`
-using `--nodedir` pointing to the custom build's headers and configuration.
+For other custom Node.js builds, run the command with that runtime's `node`
+and `npm` on `PATH`, and set `npm_config_nodedir` to the prefix containing its
+`include/node` headers and configuration. The rebuild runs only when invoked
+explicitly; it is not an install hook.
 Rebuild whenever the Node.js version or V8 build configuration changes; do not
 copy a native binary from a stock Node.js build.
 
