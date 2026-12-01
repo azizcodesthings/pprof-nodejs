@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import { test } from 'node:test';
+import datadog from '@datadog/pprof';
 import { Profile } from 'pprof-format';
 import profiler from '../index.js';
 
@@ -59,6 +60,36 @@ test('preserves bundle debug IDs and local source-map resolution', async () => {
     local.stringTable.strings[Number(fn.name)] === 'originalAllocation' &&
     local.stringTable.strings[Number(fn.filename)].endsWith('original.js')));
   assert.equal(local.mapping.length, 0);
+});
+
+test('destroys local source-map consumers after successful and failed profiles', async t => {
+  const consumers = [];
+  const create = datadog.SourceMapper.create;
+  t.mock.method(datadog.SourceMapper, 'create', async (...args) => {
+    const mapper = await create(...args);
+    for (const { mapConsumer } of mapper.infoMap.values()) {
+      consumers.push(t.mock.method(mapConsumer, 'destroy'));
+    }
+    return mapper;
+  });
+  const options = {
+    localSourceMapRoots: [fileURLToPath(new URL('./fixtures/', import.meta.url))],
+  };
+  profiler.heapProfiler.start(1024, 64);
+  try {
+    await profiler.heapProfiler.encodedProfile(options);
+  } finally {
+    profiler.heapProfiler.stop();
+  }
+  await assert.rejects(profiler.heapProfiler.encodedProfile(options), /not enabled/);
+  const root = { name: '(root)', scriptName: '', children: [], allocations: [] };
+  await profiler.encodedProfileFromTree(root, options);
+  await profiler.encodedProfileFromTree(root, options);
+  const failure = new Error('conversion failed');
+  t.mock.method(datadog.heap, 'convertProfile', () => { throw failure; });
+  await assert.rejects(profiler.encodedProfileFromTree(root, options), failure);
+  assert.equal(consumers.length, 5);
+  for (const destroy of consumers) assert.equal(destroy.mock.callCount(), 1);
 });
 
 test('uploads a heap profile after a synchronous allocation loop exhausts the heap', {

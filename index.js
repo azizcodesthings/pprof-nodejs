@@ -71,17 +71,28 @@ async function finalize(profile, injectBuildIds) {
   return encode(profile);
 }
 
+async function encodedProfile(options, collect) {
+  const { mapper, injectBuildIds } = await pickEncodeMode(options);
+  try {
+    return await finalize(await collect(mapper), injectBuildIds);
+  } finally {
+    if (mapper instanceof SourceMapper) {
+      // source-map consumers retain WASM allocations independently of JS GC.
+      for (const { mapConsumer } of mapper.infoMap.values()) mapConsumer.destroy();
+      mapper.infoMap.clear();
+    }
+  }
+}
+
 module.exports = {
   heapProfiler: {
     ...heap,
     async encodedProfile(options) {
-      const { mapper, injectBuildIds } = await pickEncodeMode(options);
-      return finalize(await heap.profile('', mapper), injectBuildIds);
+      return encodedProfile(options, mapper => heap.profile('', mapper));
     },
   },
   async encodedProfileFromTree(rootNode, options) {
-    const { mapper, injectBuildIds } = await pickEncodeMode(options);
-    return finalize(heap.convertProfile(rootNode, undefined, mapper), injectBuildIds);
+    return encodedProfile(options, mapper => heap.convertProfile(rootNode, undefined, mapper));
   },
   monitorOutOfMemory(config = {}) {
     heap.monitorOutOfMemory(

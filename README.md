@@ -46,16 +46,6 @@ explicitly; it is not an install hook.
 Rebuild whenever the Node.js version or V8 build configuration changes; do not
 copy a native binary from a stock Node.js build.
 
-### Why Inspector is not a full replacement
-
-Inspector's `HeapProfiler` can collect sampled heap bytes on both Node.js
-versions without a native addon. It does not expose V8's near-heap-limit callback,
-which this package uses to save a profile and launch the upload worker even
-when a synchronous allocation loop prevents JavaScript timers from running.
-Polling memory usage would miss that case. Inspector also fixes the sampling
-stack depth at 128, forces GC on capture, and omits the allocation counts used
-for `inuse_objects`. Retaining the native profiler preserves these behaviors.
-
 ## Usage
 
 ```javascript
@@ -99,6 +89,9 @@ The bearer token is read exclusively from `POLARSIGNALS_TOKEN` env var.
 ## `heapProfiler.encodedProfile(options?)`
 
 Returns a gzipped pprof Buffer for ad-hoc serving (e.g. a `/debug/pprof/allocs` endpoint).
+
+Local source-map consumers are destroyed after each profile, including when
+collection or encoding fails, to release their WASM allocations between scrapes.
 
 | Field                 | Type       | Default | Description                                                                                                                                                                                                                          |
 | --------------------- | ---------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
