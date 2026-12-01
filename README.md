@@ -8,6 +8,51 @@ Node.js profiling library that automatically uploads heap profiles to Polar Sign
 npm install @polarsignals/pprof
 ```
 
+## Node.js versions and pointer compression
+
+Heap profiling and near-OOM uploads are tested on Node.js 22 and 26. Builds
+with V8 pointer compression need a native profiler compiled against that exact
+Node.js build. The npm package's stock Node.js prebuilds are ABI-incompatible
+and can crash when used with pointer compression.
+
+`@datadog/pprof` is pinned to 5.19.0 because 5.20.0 introduces an
+OpenTelemetry context integration that rejects pointer-compressed V8 layouts.
+Keep the pin until that integration supports this layout or can be disabled.
+
+For [Node Caged](https://github.com/platformatic/node-caged), rebuild in a build
+stage using its `rebuild-nan-addons` helper. It fetches the matching native
+sources, which are absent from Datadog's npm tarball, and compiles them against
+the image's own headers:
+
+```dockerfile
+FROM platformatic/node-caged:26.13.0-slim AS deps
+RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ git
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci && rebuild-nan-addons
+
+FROM platformatic/node-caged:26.13.0-slim
+WORKDIR /app
+COPY --from=deps /app/node_modules ./node_modules
+COPY . .
+CMD ["node", "index.js"]
+```
+
+For other custom Node.js builds, compile the native sources with `node-gyp`
+using `--nodedir` pointing to the custom build's headers and configuration.
+Rebuild whenever the Node.js version or V8 build configuration changes; do not
+copy a native binary from a stock Node.js build.
+
+### Why Inspector is not a full replacement
+
+Inspector's `HeapProfiler` can collect sampled heap bytes on both Node.js
+versions without a native addon. It does not expose V8's near-heap-limit callback,
+which this package uses to save a profile and launch the upload worker even
+when a synchronous allocation loop prevents JavaScript timers from running.
+Polling memory usage would miss that case. Inspector also fixes the sampling
+stack depth at 128, forces GC on capture, and omits the allocation counts used
+for `inuse_objects`. Retaining the native profiler preserves these behaviors.
+
 ## Usage
 
 ```javascript
